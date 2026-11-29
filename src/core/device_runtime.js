@@ -55,7 +55,7 @@
     logitech: "./src/protocols/protocol_api_logitech.js",
     razer: "./src/protocols/protocol_api_razer.js",
   });
-  const ATK_VENDOR_IDS = new Set([0x373b, 0x3710]);
+  const ATK_VENDOR_IDS = new Set([0x373b, 0x3710, 0x3554]);
   const NINJUTSO_VENDOR_ID = 0x093a;
   const NINJUTSO_PRODUCT_ID = 0xeb02;
   const NINJUTSO_ALLOWED_NAME = "ninjutso sora v3";
@@ -255,6 +255,15 @@
   }
 
   function _pickRazerLegacyControlHandle(handles, primaryDevice = null) {
+    // Prefer an advertised report-0 control path over a mouse-only handle.
+    // Chrome can hide protected mouse collections while leaving the consumer
+    // or vendor control collection visible on the very same supported PID.
+    const advertised = handles.filter((item) => (
+      _isRazerLegacyControlCandidate(item.summary) && item.summary.hasFeatureReportZero
+    ));
+    if (advertised.length) {
+      return advertised.find((item) => item.device === primaryDevice) || advertised[0];
+    }
     const primaryHandle = primaryDevice
       ? handles.find((item) => item.device === primaryDevice) || null
       : null;
@@ -319,9 +328,20 @@
       && firstCollectionFeatureReportCount > 0
     );
     const legacyPrimaryMouseCollection = _hasRazerLegacyPrimaryMouseCollection(d);
+    let legacyControlCollection = false;
+    _walkHidCollections(collections, (collection) => {
+      if (
+        Number(collection?.usagePage) === controlUsagePage
+        && Number(collection?.usage) === 0x01
+      ) legacyControlCollection = true;
+    });
     const legacyControlCandidate = (
       _isRazerViperV3Pid(d?.productId)
-      && legacyPrimaryMouseCollection
+      && (
+        legacyPrimaryMouseCollection
+        || hasFeatureReportZero
+        || legacyControlCollection
+      )
     );
     const officialEventCandidate = (
       inputReportCount > 0
@@ -350,6 +370,7 @@
       officialControlCandidate,
       officialEventCandidate,
       legacyPrimaryMouseCollection,
+      legacyControlCollection,
       legacyControlCandidate,
       modelKey: transportMeta?.modelKey || "",
       transportRole: transportMeta?.transportRole || null,
@@ -509,6 +530,7 @@
       filters: [
         { vendorId: 0x373b, usagePage: 0xff02, usage: 0x0002 },
         { vendorId: 0x3710, usagePage: 0xff02, usage: 0x0002 },
+        { vendorId: 0x3554, usagePage: 0xff02, usage: 0x0002 },
       ],
     },
     {
